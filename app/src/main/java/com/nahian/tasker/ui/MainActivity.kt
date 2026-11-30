@@ -182,6 +182,7 @@ fun AppRoot() {
             composable("notes") { NotesScreen(nav) }
             composable("vault") { VaultScreen(nav) }
             composable("secretEdit/{id}") { SecretEditScreen(nav, it.longArg("id")) }
+            composable("infoSection/{id}") { InfoSectionScreen(nav, it.longArg("id")) }
             composable("noteEdit/{id}") { NoteEditScreen(nav, it.longArg("id")) }
             composable("analytics") { AnalyticsScreen(nav) }
             composable("settings") { SettingsScreen(nav) }

@@ -214,14 +214,14 @@ fun LockScreen() {
 
 /** Wraps vault pages: hides them from screenshots and asks for the password when needed. */
 @Composable
-fun VaultGate(nav: NavController, title: String, content: @Composable ColumnScope.() -> Unit) {
+fun VaultGate(nav: NavController, title: String, sub: String? = null, content: @Composable ColumnScope.() -> Unit) {
     val ctx = LocalContext.current
     DisposableEffect(Unit) {
         val window = (ctx as? Activity)?.window
         window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         onDispose { window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE) }
     }
-    Screen(title, onBack = { nav.popBackStack() }, accent = VaultColor, icon = Icons.Filled.Lock) {
+    Screen(title, onBack = { nav.popBackStack() }, accent = VaultColor, icon = Icons.Filled.Lock, sub = sub) {
         when {
             !Vault.configured.value -> PasswordSetup()
             !Vault.unlocked.value -> UnlockForm()
@@ -230,14 +230,14 @@ fun VaultGate(nav: NavController, title: String, content: @Composable ColumnScop
     }
 }
 
-private fun copySecret(ctx: Context, label: String, value: String) {
+internal fun copySecret(ctx: Context, label: String, value: String) {
     val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
     val clip = ClipData.newPlainText(label, value)
     if (Build.VERSION.SDK_INT >= 33) clip.description.extras = PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
     cm.setPrimaryClip(clip)
 }
 
-private fun sizeLabel(bytes: Long): String = when {
+internal fun sizeLabel(bytes: Long): String = when {
     bytes >= 1024 * 1024 -> String.format(java.util.Locale.US, "%.1f MB", bytes / 1024.0 / 1024.0)
     bytes >= 1024 -> "${bytes / 1024} KB"
     else -> "$bytes B"
@@ -245,7 +245,7 @@ private fun sizeLabel(bytes: Long): String = when {
 
 /** A round (or square) badge with a letter or short label, tinted in one colour. */
 @Composable
-private fun Badge(label: String, color: Color, square: Boolean = false) {
+internal fun VaultBadge(label: String, color: Color, square: Boolean = false) {
     Box(
         Modifier.size(46.dp).clip(if (square) RoundedCornerShape(12.dp) else CircleShape).background(color.copy(alpha = 0.18f)),
         contentAlignment = Alignment.Center,
@@ -255,7 +255,7 @@ private fun Badge(label: String, color: Color, square: Boolean = false) {
     }
 }
 
-private fun tint(seed: String): Color =
+internal fun vaultTint(seed: String): Color =
     moduleColor(listOf("TUITION", "CLASS", "PRAYER", "TASK", "MONEY")[(seed.lowercase().hashCode() and 0x7fffffff) % 5])
 
 /** 0 (very weak) to 4 (strong), from length and variety of characters. */
@@ -279,6 +279,7 @@ fun VaultScreen(nav: NavController) {
         val skin = Skins.current
         val secrets by rememberFlow { app.vault.flowSecrets() }
         val docs by rememberFlow { app.vault.flowDocs() }
+        val sections by rememberFlow { app.vault.flowSections() }
 
         // Summary card in the look's main gradient.
         Row(
@@ -287,7 +288,7 @@ fun VaultScreen(nav: NavController) {
         ) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("PROTECTED", color = skin.onHero, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                Text("${secrets.size} passwords · ${docs.size} files", color = skin.onHero, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.ExtraBold)
+                Text("${secrets.size} passwords · ${sections.size} info · ${docs.size} files", color = skin.onHero, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.ExtraBold)
                 Text("Encrypted with your master password", color = skin.onHero, style = MaterialTheme.typography.bodySmall)
             }
             OutlinedButton(
@@ -297,8 +298,12 @@ fun VaultScreen(nav: NavController) {
             ) { Text("Lock") }
         }
 
-        Segmented(listOf("PASSWORDS" to "Passwords", "FILES" to "Files"), tab) { tab = it }
-        if (tab == "PASSWORDS") PasswordsTab(nav) else FilesTab()
+        Segmented(listOf("PASSWORDS" to "Passwords", "INFO" to "My info", "FILES" to "Files"), tab) { tab = it }
+        when (tab) {
+            "PASSWORDS" -> PasswordsTab(nav)
+            "INFO" -> InfoTab(nav)
+            else -> FilesTab()
+        }
     }
 }
 
@@ -332,7 +337,7 @@ private fun PasswordsTab(nav: NavController) {
             val user = remember(s.id, s.usernameEnc, Vault.unlocked.value) { Vault.dec(s.usernameEnc) }
             val open = s.id in revealed
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Badge(s.title.take(1).uppercase().ifEmpty { "?" }, tint(s.title))
+                VaultBadge(s.title.take(1).uppercase().ifEmpty { "?" }, vaultTint(s.title))
                 Column(Modifier.weight(1f).clickable { nav.navigate("secretEdit/${s.id}") }) {
                     Text(s.title, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
                     Text(user.ifEmpty { "No username" }, style = MaterialTheme.typography.bodyMedium, color = Muted)
@@ -436,6 +441,8 @@ private fun FilesTab() {
     val ctx = LocalContext.current
     val scope = app.ui
     val docs by rememberFlow { app.vault.flowDocs() }
+    val sections by rememberFlow { app.vault.flowSections() }
+    val paths = remember(sections) { sectionPaths(sections) }
     var message by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<Doc?>(null) }
@@ -466,33 +473,18 @@ private fun FilesTab() {
                 else -> "FILE" to Muted
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Badge(kind, color, square = true)
+                VaultBadge(kind, color, square = true)
                 Column(Modifier.weight(1f)) {
                     Text(d.name, fontWeight = FontWeight.Bold, maxLines = 2)
                     Text(
-                        listOf(d.category, sizeLabel(d.size), fmtMillis(d.addedAt)).filter { it.isNotBlank() }.joinToString(" · "),
+                        listOf(d.sectionId?.let { paths[it] } ?: "", d.category, sizeLabel(d.size), fmtMillis(d.addedAt)).filter { it.isNotBlank() }.joinToString(" · "),
                         style = MaterialTheme.typography.bodySmall, color = Muted,
                     )
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Button(onClick = {
-                    scope.launch {
-                        try {
-                            val file = Vault.openCopy(ctx.applicationContext, d)
-                            val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".files", file)
-                            ctx.startActivity(
-                                Intent(Intent.ACTION_VIEW).setDataAndType(uri, d.mime)
-                                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-                            )
-                        } catch (e: ActivityNotFoundException) {
-                            message = "No app on this phone can open this kind of file."
-                        } catch (e: Exception) {
-                            message = "Could not open \"${d.name}\"."
-                        }
-                    }
-                }) { Text("Open") }
-                TextButton(onClick = { editing = d }) { Text("Rename") }
+                Button(onClick = { scope.launch { openDoc(ctx, d)?.let { message = it } } }) { Text("Open") }
+                TextButton(onClick = { editing = d }) { Text("Details") }
                 ConfirmButton("Delete", "Delete \"${d.name}\" from the vault? This cannot be undone.") { scope.launch { Vault.deleteFile(ctx.applicationContext, d) } }
             }
             if (index < docs.size - 1) RowDivider()
@@ -502,6 +494,7 @@ private fun FilesTab() {
     editing?.let { d ->
         var name by remember(d.id) { mutableStateOf(d.name) }
         var category by remember(d.id) { mutableStateOf(d.category) }
+        var section by remember(d.id) { mutableStateOf(d.sectionId ?: 0L) }
         AlertDialog(
             onDismissRequest = { editing = null },
             title = { Text("File details") },
@@ -509,17 +502,35 @@ private fun FilesTab() {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Field("Name", name, { name = it })
                     Field("Category (for example ID, Certificates, Bank)", category, { category = it })
+                    if (sections.isNotEmpty()) {
+                        Dropdown("Keep in", listOf(0L to "Files only") + paths.entries.sortedBy { it.value.lowercase() }.map { it.key to it.value }, section) { section = it }
+                    }
                 }
             },
             confirmButton = {
                 TextButton(onClick = {
-                    if (name.isNotBlank()) scope.launch { app.vault.updateDoc(d.copy(name = name.trim(), category = category.trim())) }
+                    if (name.isNotBlank()) scope.launch { app.vault.updateDoc(d.copy(name = name.trim(), category = category.trim(), sectionId = section.takeIf { it != 0L })) }
                     editing = null
                 }) { Text("Save") }
             },
             dismissButton = { TextButton(onClick = { editing = null }) { Text("Cancel") } },
         )
     }
+}
+
+/** Decrypts a vault file to a private temporary copy and hands it to a viewer app. Returns an error or null. */
+internal suspend fun openDoc(ctx: Context, d: Doc): String? = try {
+    val file = Vault.openCopy(ctx.applicationContext, d)
+    val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".files", file)
+    ctx.startActivity(
+        Intent(Intent.ACTION_VIEW).setDataAndType(uri, d.mime)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+    )
+    null
+} catch (e: ActivityNotFoundException) {
+    "No app on this phone can open this kind of file."
+} catch (e: Exception) {
+    "Could not open \"${d.name}\"."
 }
 
 /** The "Password protection" card in Settings. */

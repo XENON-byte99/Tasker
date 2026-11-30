@@ -1,6 +1,8 @@
 package com.nahian.tasker.core
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Base64
@@ -9,6 +11,7 @@ import com.nahian.tasker.TaskerApp
 import com.nahian.tasker.data.Doc
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
 import java.security.SecureRandom
@@ -178,7 +181,7 @@ object Vault {
     private fun dir(ctx: Context) = File(ctx.filesDir, "vault").apply { mkdirs() }
 
     /** Copies a picked file into the vault, encrypted. Returns an error message, or null on success. */
-    suspend fun importFile(ctx: Context, uri: Uri): String? = withContext(Dispatchers.IO) {
+    suspend fun importFile(ctx: Context, uri: Uri, sectionId: Long? = null): String? = withContext(Dispatchers.IO) {
         var name = "file"
         var size = 0L
         try {
@@ -199,6 +202,7 @@ object Vault {
                 Doc(
                     name = name, mime = ctx.contentResolver.getType(uri) ?: "application/octet-stream",
                     fileName = fileName, size = if (size > 0) size else out.length(), addedAt = System.currentTimeMillis(),
+                    sectionId = sectionId,
                 )
             )
             null
@@ -216,6 +220,53 @@ object Vault {
         val out = File(folder, safe)
         decryptFile(File(dir(ctx), doc.fileName), out)
         out
+    }
+
+    /** A small preview of an encrypted image, decoded in memory only (nothing is written to disk). */
+    suspend fun thumbnail(ctx: Context, doc: Doc, maxPx: Int = 360): Bitmap? = withContext(Dispatchers.IO) {
+        if (!doc.mime.startsWith("image/") || doc.size > 20L * 1024 * 1024) return@withContext null
+        try {
+            val bytes = ByteArrayOutputStream().use { bo ->
+                File(dir(ctx), doc.fileName).inputStream().use { fi ->
+                    val iv = ByteArray(12)
+                    var read = 0
+                    while (read < 12) {
+                        val n = fi.read(iv, read, 12 - read)
+                        if (n < 0) return@withContext null
+                        read += n
+                    }
+                    val c = Cipher.getInstance("AES/GCM/NoPadding")
+                    c.init(Cipher.DECRYPT_MODE, need(), GCMParameterSpec(128, iv))
+                    CipherInputStream(fi, c).use { it.copyTo(bo) }
+                }
+                bo.toByteArray()
+            }
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            var sample = 1
+            while (bounds.outWidth / (sample * 2) >= maxPx && bounds.outHeight / (sample * 2) >= maxPx) sample *= 2
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    /**
+     * Deletes a "My info" section with all its subsections and their fields. Attached files are
+     * kept: they move to the Files tab so nothing precious disappears by accident.
+     */
+    suspend fun deleteSection(ctx: Context, id: Long) = withContext(Dispatchers.IO) {
+        val dao = (ctx.applicationContext as TaskerApp).vault
+        val all = dao.allSections()
+        val ids = mutableListOf(id)
+        var i = 0
+        while (i < ids.size) {
+            all.filter { it.parentId == ids[i] }.forEach { ids.add(it.id) }
+            i++
+        }
+        dao.detachDocs(ids)
+        dao.deleteFieldsIn(ids)
+        dao.deleteSections(ids)
     }
 
     suspend fun deleteFile(ctx: Context, doc: Doc) = withContext(Dispatchers.IO) {

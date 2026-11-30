@@ -2,7 +2,7 @@ name: Build APK
 
 on:
   push:
-    branches: [main]
+    branches: ['**']   # every branch is compiled; only main is published to phones
   workflow_dispatch:
 
 permissions:
@@ -32,6 +32,7 @@ jobs:
           path: app/build/outputs/apk/debug/*.apk
 
       - name: Publish APK as a release download
+        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

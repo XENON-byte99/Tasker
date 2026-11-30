@@ -41,7 +41,7 @@ class TaskerApp : Application() {
         super.onCreate()
         db = Room.databaseBuilder(this, Db::class.java, "tasker.db").addMigrations(Db.MIGRATION_1_2).build()
         notesDb = Room.databaseBuilder(this, NotesDb::class.java, "tasker_notes.db").build()
-        vaultDb = Room.databaseBuilder(this, VaultDb::class.java, "tasker_vault.db").build()
+        vaultDb = Room.databaseBuilder(this, VaultDb::class.java, "tasker_vault.db").addMigrations(VaultDb.MIGRATION_1_2).build()
         Vault.init(this)
         prefs = Prefs(this)
         com.nahian.tasker.ui.Skins.current = com.nahian.tasker.ui.Skins.byId(prefs.skinId)
