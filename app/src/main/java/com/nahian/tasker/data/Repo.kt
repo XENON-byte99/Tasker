@@ -192,6 +192,18 @@ class Repo(private val ctx: Context, private val dao: AppDao, private val prefs:
         dao.updateSet(set.copy(note = note))
     }
 
+    /**
+     * Closes a set before its day count is reached (the student stopped, a holiday, a new
+     * arrangement). The set keeps the days already taught, its fee becomes [fee] and it
+     * moves to "Payment due". The next day marked done starts a new set.
+     */
+    suspend fun finishSetEarly(setId: Long, fee: Long, stopTuition: Boolean) {
+        val set = dao.getSet(setId) ?: return
+        val done = dao.countDone(setId)
+        dao.updateSet(set.copy(targetDays = done.coerceAtLeast(1), fee = fee.coerceAtLeast(0), status = "COMPLETE"))
+        if (stopTuition) dao.getTuition(set.tuitionId)?.let { archiveTuition(it) }
+    }
+
     suspend fun payTuitionSet(setId: Long, amount: Long) {
         val set = dao.getSet(setId) ?: return
         val t = dao.getTuition(set.tuitionId)

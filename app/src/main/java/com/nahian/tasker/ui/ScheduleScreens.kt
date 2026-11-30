@@ -163,6 +163,8 @@ fun TuitionDetailScreen(nav: NavController, id: Long) {
     val sessions = allSessions.filter { it.tuitionId == id && it.status != "MOVED" }
     var editing by remember { mutableStateOf<TuitionSession?>(null) }
     var paying by remember { mutableStateOf<TuitionSet?>(null) }
+    var finishing by remember { mutableStateOf<TuitionSet?>(null) }
+    var finishingDone by remember { mutableStateOf(0) }
     var addDay by remember { mutableStateOf(false) }
     var backfill by remember { mutableStateOf(false) }
 
@@ -204,7 +206,12 @@ fun TuitionDetailScreen(nav: NavController, id: Long) {
                     Eyebrow("Set note")
                     Text(open.note.ifBlank { "Tap to write a note for this whole set" }, style = MaterialTheme.typography.bodyMedium, color = if (open.note.isBlank()) Muted else skin.text)
                 }
-                OutlinedButton(onClick = { paying = open }) { Text("Record payment") }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { paying = open }) { Text("Record payment") }
+                    if (doneInOpen > 0 && (open.targetDays == 0 || doneInOpen < open.targetDays)) {
+                        OutlinedButton(onClick = { finishingDone = doneInOpen; finishing = open }) { Text("Finish set early") }
+                    }
+                }
             }
         }
         if (noteEdit && open != null) {
@@ -304,6 +311,44 @@ fun TuitionDetailScreen(nav: NavController, id: Long) {
                 }) { Text("Add days") }
             },
             dismissButton = { TextButton(onClick = { backfill = false }) { Text("Cancel") } },
+        )
+    }
+    finishing?.let { s ->
+        // Suggest the fair share of the fee for the days actually taught; it can be changed.
+        val suggested = if (s.targetDays > 0) s.fee * finishingDone / s.targetDays else s.fee
+        var amount by remember(s.id) { mutableStateOf((suggested / 100).toString()) }
+        var stop by remember(s.id) { mutableStateOf(false) }
+        AlertDialog(
+            onDismissRequest = { finishing = null },
+            title = { Text("Finish set ${s.number} now") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "This set ends at day $finishingDone" + (if (s.targetDays > 0) " of ${s.targetDays}" else "") +
+                            " and moves to Payment due. The next day you mark done starts a new set.",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Field("Fee for this set (৳)", amount, { amount = it }, number = true)
+                    if (s.targetDays > 0) Text(
+                        "Suggested: ${money(suggested)} for $finishingDone of ${s.targetDays} days (full fee ${money(s.fee)}).",
+                        style = MaterialTheme.typography.bodySmall, color = Muted,
+                    )
+                    SwitchRow("Also stop this tuition", stop, "No more days or reminders. History and income are kept.") { stop = it }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val fee = parseMoney(amount)
+                    if (fee != null) {
+                        scope.launch {
+                            app.repo.finishSetEarly(s.id, fee, stop)
+                            if (stop) nav.popBackStack()
+                        }
+                        finishing = null
+                    }
+                }) { Text("Finish set") }
+            },
+            dismissButton = { TextButton(onClick = { finishing = null }) { Text("Cancel") } },
         )
     }
     paying?.let { s ->
@@ -477,7 +522,7 @@ fun TuitionEditScreen(nav: NavController, id: Long) {
         existing?.let { t ->
             ConfirmButton(
                 "Stop this tuition (history is kept)",
-                "Stop the tuition \"${t.name}\"? It leaves your list and stops reminding you. Past days and income are kept.",
+                "Stop the tuition \"${t.name}\"? It leaves your list and stops reminding you. Past days and income are kept. If a set is half done, use \"Finish set early\" on the tuition page first so its fee is counted.",
                 Modifier.fillMaxWidth(), outlined = true, confirmLabel = "Stop tuition",
             ) { scope.launch { app.repo.archiveTuition(t); nav.popBackStack("schedule", false) } }
         }
