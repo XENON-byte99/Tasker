@@ -122,6 +122,77 @@ private fun ExpensesTab(nav: NavController) {
             RowDivider()
         }
     }
+
+    ClearExpensesButton(expenses)
+}
+
+/**
+ * Deletes expense entries in bulk — every expense, or only those in a date range.
+ * Categories and sub-categories are kept, and income, loans and repayments are never touched.
+ */
+@Composable
+private fun ClearExpensesButton(expenses: List<Txn>) {
+    val app = taskerApp()
+    val scope = app.ui
+    var open by remember { mutableStateOf(false) }
+    var done by remember { mutableStateOf("") }
+
+    OutlinedButton(onClick = { open = true; done = "" }, modifier = Modifier.fillMaxWidth(), enabled = expenses.isNotEmpty()) {
+        Text("Clear expense data…", color = if (expenses.isNotEmpty()) Warn else Muted)
+    }
+    if (done.isNotEmpty()) Text(done, style = MaterialTheme.typography.bodySmall, color = Muted)
+    if (!open) return
+
+    val earliest = expenses.minOfOrNull { it.date } ?: today()
+    val endOfLastMonth = date(today()).withDayOfMonth(1).minusDays(1).toString()
+    var mode by remember { mutableStateOf("ALL") }
+    var from by remember { mutableStateOf(earliest) }
+    var to by remember { mutableStateOf(maxOf(earliest, endOfLastMonth)) }
+    var typed by remember { mutableStateOf("") }
+
+    val fromD = parseDateOrNull(from)?.toString()
+    val toD = parseDateOrNull(to)?.toString()
+    val rangeOk = mode == "ALL" || (fromD != null && toD != null && fromD <= toD)
+    val lo = if (mode == "ALL") "0000-01-01" else fromD ?: ""
+    val hi = if (mode == "ALL") "9999-12-31" else toD ?: ""
+    val hit = if (rangeOk) expenses.filter { it.date in lo..hi } else emptyList()
+    val canDelete = rangeOk && hit.isNotEmpty() && typed.trim().equals("DELETE", ignoreCase = true)
+
+    AlertDialog(
+        onDismissRequest = { open = false },
+        title = { Text("Clear expense data") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Segmented(listOf("ALL" to "All expenses", "RANGE" to "Date range"), mode) { mode = it }
+                if (mode == "RANGE") {
+                    DateField("From", from, { from = it })
+                    DateField("To", to, { to = it })
+                    if (!rangeOk) Text("The start date must be on or before the end date.", color = Warn)
+                }
+                if (rangeOk) Text(
+                    if (hit.isEmpty()) "No expenses in this range."
+                    else "${hit.size} expense${if (hit.size == 1) "" else "s"} totalling ${money(hit.sumOf { it.amount })} will be deleted.",
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    "Your categories and sub-categories are kept. Income, loans and repayments are not touched. This cannot be undone.",
+                    style = MaterialTheme.typography.bodySmall, color = Muted,
+                )
+                Field("Type DELETE to confirm", typed, { typed = it })
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = canDelete, onClick = {
+                val count = hit.size
+                scope.launch {
+                    app.dao.deleteExpensesBetween(lo, hi)
+                    done = "Deleted $count expense${if (count == 1) "" else "s"}. Categories were kept."
+                }
+                open = false
+            }) { Text("Delete", color = if (canDelete) Warn else Muted) }
+        },
+        dismissButton = { TextButton(onClick = { open = false }) { Text("Cancel") } },
+    )
 }
 
 @Composable

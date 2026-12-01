@@ -98,6 +98,8 @@ interface AppDao {
     @Query("SELECT * FROM txn WHERE id = :id") suspend fun getTxn(id: Long): Txn?
     @Query("DELETE FROM txn WHERE sourceType = :type AND sourceId = :id") suspend fun deleteTxnsBySource(type: String, id: Long)
     @Query("SELECT * FROM txn ORDER BY date DESC, id DESC") fun flowTxns(): Flow<List<Txn>>
+    /** Deletes only expense entries dated from..to (inclusive). Income, loans, repayments and categories stay. */
+    @Query("DELETE FROM txn WHERE type = 'EXPENSE' AND date >= :from AND date <= :to") suspend fun deleteExpensesBetween(from: String, to: String): Int
 
     @Insert suspend fun insertCategory(c: ExpenseCategory): Long
     @Update suspend fun updateCategory(c: ExpenseCategory)
