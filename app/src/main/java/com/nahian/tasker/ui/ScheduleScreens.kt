@@ -12,6 +12,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -59,7 +60,48 @@ import com.nahian.tasker.data.Course
 import com.nahian.tasker.data.Tuition
 import com.nahian.tasker.data.TuitionSession
 import com.nahian.tasker.data.TuitionSet
+import java.time.LocalDate
 import kotlinx.coroutines.launch
+
+/**
+ * How far ahead or behind the schedule this set is, in classes. Positive = ahead (extra days
+ * taught), negative = behind (scheduled days not yet delivered), 0 = on track. Expected counts
+ * the scheduled weekdays from the set's start up to today; delivered counts days marked done.
+ */
+private fun tuitionPace(days: String, startDate: String, sessions: List<TuitionSession>, setId: Long): Int {
+    val weekdays = days.split(",").mapNotNull { it.toIntOrNull() }.toSet()
+    if (weekdays.isEmpty()) return 0
+    val todayD = LocalDate.now()
+    val start = runCatching { LocalDate.parse(startDate) }.getOrNull() ?: return 0
+    if (start.isAfter(todayD)) return 0
+    var expected = 0
+    var d = start
+    while (!d.isAfter(todayD)) {
+        if (d.dayOfWeek.value in weekdays) expected++
+        d = d.plusDays(1)
+    }
+    val todayStr = todayD.toString()
+    val delivered = sessions.count { it.setId == setId && it.status == "DONE" && it.date <= todayStr }
+    return delivered - expected
+}
+
+private fun paceText(delta: Int): String = when {
+    delta > 0 -> "$delta ahead"
+    delta < 0 -> "${-delta} behind"
+    else -> "on track"
+}
+
+@Composable
+private fun PaceChip(delta: Int) {
+    val skin = Skins.current
+    val bg = when { delta > 0 -> skin.goodBg; delta < 0 -> skin.warnBg; else -> skin.chipBg }
+    val fg = when { delta > 0 -> Teal; delta < 0 -> Warn; else -> Muted }
+    Text(
+        paceText(delta),
+        style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = fg,
+        modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(bg).padding(horizontal = 10.dp, vertical = 4.dp),
+    )
+}
 
 private fun payLabel(t: Tuition): String = when (t.payModel) {
     "SET" -> "per ${t.daysPerSet} days ${money(t.fee)}"
@@ -144,6 +186,10 @@ private fun TuitionsTab(nav: NavController) {
                 if (t.payModel == "SET" && t.daysPerSet > 0) {
                     if (t.daysPerSet <= 20) SegBar(done, t.daysPerSet, moduleColor("TUITION")) else LinearProgressIndicator(progress = { (done.toFloat() / t.daysPerSet).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
                 }
+                if (open != null) {
+                    val delta = tuitionPace(t.days, open.startDate, sessions, open.id)
+                    Text("Pace: ${paceText(delta)}", style = MaterialTheme.typography.bodySmall, color = if (delta > 0) Teal else if (delta < 0) Warn else Muted)
+                }
                 if (unpaid > 0) Text("Collect ${money(unpaid)}", color = Warn, fontWeight = FontWeight.SemiBold)
                 if (next != null) Text("Next: ${fmtDate(next.date)}, ${fmtTime(next.startMin)}", style = MaterialTheme.typography.bodySmall)
             }
@@ -196,6 +242,8 @@ fun TuitionDetailScreen(nav: NavController, id: Long) {
                 Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Day $doneInOpen", style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.ExtraBold)
                     if (open.targetDays > 0) Text("of ${open.targetDays}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = Muted, modifier = Modifier.padding(bottom = 6.dp))
+                    Spacer(Modifier.weight(1f))
+                    PaceChip(tuitionPace(t.days, open.startDate, allSessions, open.id))
                 }
                 if (open.targetDays in 1..20) SegBar(doneInOpen, open.targetDays, moduleColor("TUITION"))
                 else if (open.targetDays > 20) LinearProgressIndicator(progress = { (doneInOpen.toFloat() / open.targetDays).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())

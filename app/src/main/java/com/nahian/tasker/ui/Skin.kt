@@ -81,7 +81,22 @@ object Skins {
         navBg = Color(0xFF161616), radius = 18, elevation = 0,
     )
 
-    val all = listOf(AURORA, MIDNIGHT, MONO)
+    /** D: warm "paper" look — ivory and charcoal with one clay accent. */
+    val CLAUDE = Skin(
+        id = "CLAUDE", label = "Claude", dark = false,
+        bg = SolidColor(Color(0xFFF5F2EA)),
+        bgColor = Color(0xFFF5F2EA),
+        card = Color(0xFFFFFFFF), border = Color(0xFFE6E1D6), divider = Color(0xFFEDE8DE),
+        text = Color(0xFF1F1E1D), muted = Color(0xFF73706A),
+        accent = Color(0xFFC96442), onAccent = Color(0xFFFFFFFF),
+        hero = Brush.linearGradient(listOf(Color(0xFFC96442), Color(0xFFA84B2C))),
+        onHero = Color(0xFFFFFFFF), heroInk = Color(0xFF9A4A2E),
+        warn = Color(0xFFB4702A), warnBg = Color(0xFFF6EAD9), accentBg = Color(0xFFF3E7E0),
+        chipBg = Color(0xFFEFEBE1), goodBg = Color(0xFFDCEAE0), offBg = Color(0xFFEAE5D9),
+        navBg = Color(0xFFFBFAF7), radius = 20, elevation = 1,
+    )
+
+    val all = listOf(AURORA, MIDNIGHT, MONO, CLAUDE)
     var current by mutableStateOf(AURORA)
     fun byId(id: String): Skin = all.firstOrNull { it.id == id } ?: AURORA
 }
