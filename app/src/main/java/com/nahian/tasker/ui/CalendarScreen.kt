@@ -11,8 +11,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -32,6 +33,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
 import com.nahian.tasker.core.fmtDate
@@ -76,6 +79,19 @@ fun CalendarScreen(nav: NavController, startKind: String) {
         if (isTuition) tuitions.firstOrNull { it.id == ownerId }?.let { t -> listOf(t.name, t.subject).filter { it.isNotBlank() }.joinToString(" · ") } ?: "Tuition"
         else courses.firstOrNull { it.id == ownerId }?.let { c -> listOf(c.code, c.title).filter { it.isNotBlank() }.joinToString(" · ") } ?: "Class"
     fun good(s: String) = s == "DONE" || s == "ATTENDED"
+    // Moved-away sessions, shown struck through on their original day so a swap never hides a class.
+    val movedItems: List<CalItem> = if (isTuition) {
+        tSessions.filter { it.status == "MOVED" && (filterId == 0L || it.tuitionId == filterId) && tuitions.any { t -> t.id == it.tuitionId } }
+            .map { CalItem(it.id, it.tuitionId, it.date, it.startMin, it.status, it.note) }
+    } else {
+        cSessions.filter { it.status == "MOVED" && (filterId == 0L || it.courseId == filterId) }
+            .map { CalItem(it.id, it.courseId, it.date, it.startMin, it.status, it.note) }
+    }
+    fun shortName(ownerId: Long): String =
+        if (isTuition) tuitions.firstOrNull { it.id == ownerId }?.name ?: "?"
+        else courses.firstOrNull { it.id == ownerId }?.code ?: "?"
+    fun itemColor(s: String): Color = when { good(s) -> Teal; s == "MISSED" -> Warn; else -> Skins.current.text }
+    fun movedIn(note: String) = note.startsWith("Rescheduled from")
 
     Screen("Calendar", onBack = { nav.popBackStack() }, backLabel = "Schedule") {
         Segmented(listOf("TUITION" to "Tuitions", "CLASS" to "Classes"), kind) { kind = it; filterId = 0L }
@@ -114,7 +130,8 @@ fun CalendarScreen(nav: NavController, startKind: String) {
                             Spacer(Modifier.weight(1f))
                         } else {
                             val ds = first.withDayOfMonth(dayNum).toString()
-                            val dayItems = items.filter { it.date == ds }
+                            val dayItems = items.filter { it.date == ds }.sortedBy { it.startMin }
+                            val dayMoved = movedItems.filter { it.date == ds }
                             val bg = when {
                                 dayItems.isEmpty() -> Color.Transparent
                                 dayItems.any { it.status == "MISSED" } -> MissedBg
@@ -123,16 +140,26 @@ fun CalendarScreen(nav: NavController, startKind: String) {
                                 else -> OffBg
                             }
                             Box(
-                                Modifier.weight(1f).aspectRatio(1f)
+                                Modifier.weight(1f).heightIn(min = 60.dp)
                                     .background(bg, RoundedCornerShape(8.dp))
                                     .border(if (ds == selected) 2.dp else 0.dp, if (ds == selected) Teal else Color.Transparent, RoundedCornerShape(8.dp))
-                                    .clickable { selected = ds },
-                                contentAlignment = Alignment.Center,
+                                    .clickable { selected = ds }
+                                    .padding(horizontal = 3.dp, vertical = 2.dp),
+                                contentAlignment = Alignment.TopStart,
                             ) {
-                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Text("$dayNum", fontWeight = if (ds == today()) FontWeight.Bold else FontWeight.Normal, color = if (ds == today()) Teal else Color.Unspecified)
-                                    if (dayItems.isNotEmpty()) {
-                                        Text("${dayItems.count { good(it.status) }}/${dayItems.size}", style = MaterialTheme.typography.labelSmall, color = Muted)
+                                Column(Modifier.fillMaxWidth()) {
+                                    Text("$dayNum", style = MaterialTheme.typography.labelSmall, fontWeight = if (ds == today()) FontWeight.Bold else FontWeight.Normal, color = if (ds == today()) Teal else Color.Unspecified)
+                                    dayItems.take(2).forEach { s ->
+                                        Text(
+                                            (if (movedIn(s.note)) "⇄" else "") + shortName(s.ownerId),
+                                            style = MaterialTheme.typography.labelSmall, color = itemColor(s.status),
+                                            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth(),
+                                        )
+                                    }
+                                    val extra = dayItems.size - 2
+                                    if (extra > 0) Text("+$extra", style = MaterialTheme.typography.labelSmall, color = Muted)
+                                    dayMoved.take(1).forEach { s ->
+                                        Text("⇄${shortName(s.ownerId)}", style = MaterialTheme.typography.labelSmall, color = Muted, textDecoration = TextDecoration.LineThrough, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth())
                                     }
                                 }
                             }
@@ -141,8 +168,8 @@ fun CalendarScreen(nav: NavController, startKind: String) {
                 }
             }
             Text(
-                "Green: all " + (if (isTuition) "done" else "attended") + " · Orange: something missed · Grey: still planned. The small number is " +
-                    (if (isTuition) "done" else "attended") + " out of total that day.",
+                "Each day lists the " + (if (isTuition) "student" else "course") + " names: accent = " + (if (isTuition) "done" else "attended") +
+                    ", orange = missed, plain = still planned. A ⇄ name is a swap; a struck-through name moved to another day.",
                 style = MaterialTheme.typography.bodySmall, color = Muted,
             )
         }
@@ -163,7 +190,8 @@ fun CalendarScreen(nav: NavController, startKind: String) {
 
         SectionCard(fmtDate(selected)) {
             val dayItems = items.filter { it.date == selected }.sortedBy { it.startMin }
-            if (dayItems.isEmpty()) Text(if (isTuition) "No tuition on this day." else "No classes on this day.", color = Muted)
+            val dayMoved = movedItems.filter { it.date == selected }
+            if (dayItems.isEmpty() && dayMoved.isEmpty()) Text(if (isTuition) "No tuition on this day." else "No classes on this day.", color = Muted)
             dayItems.forEach { s ->
                 Line(
                     nameOf(s.ownerId),
@@ -182,6 +210,9 @@ fun CalendarScreen(nav: NavController, startKind: String) {
                     }
                     TextButton(onClick = { moveId = s.id }) { Text("Reschedule") }
                 }
+            }
+            dayMoved.forEach { s ->
+                Line(nameOf(s.ownerId), fmtTime(s.startMin) + " · moved to another day", "Moved", Muted)
             }
         }
     }

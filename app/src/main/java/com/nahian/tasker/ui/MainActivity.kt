@@ -278,6 +278,8 @@ fun HomeScreen(nav: NavController) {
             DaysAgenda({ openT = it }, { openC = it }, { nav.navigate("taskEdit/${it.id}") })
         }
 
+        TuitionWeekBoard(nav)
+
         // Tuitions and classes already appear in the day list above, so "Later" shows only the rest.
         val later = soon.drop(1).filter { it.module != "TUITION" && it.module != "CLASS" }.take(5)
         if (later.isNotEmpty()) {
