@@ -1,5 +1,6 @@
 package com.nahian.tasker.data
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -90,6 +91,10 @@ data class Txn(
     val note: String = "",
     val sourceType: String = "",
     val sourceId: Long = 0,
+    // For an expense: the income line ("INCOME", txn id) or loan ("LOAN", loan id) the money came from.
+    // Empty when the expense is not tagged.
+    @ColumnInfo(defaultValue = "''") val linkType: String = "",
+    @ColumnInfo(defaultValue = "0") val linkId: Long = 0,
 )
 
 @Entity(tableName = "expense_category")

@@ -264,8 +264,8 @@ class Repo(private val ctx: Context, private val dao: AppDao, private val prefs:
 
     // ---------------- Money ----------------
 
-    suspend fun addExpense(amount: Long, categoryId: Long?, date: String, note: String) {
-        dao.insertTxn(Txn(date = date, amount = amount, type = "EXPENSE", categoryId = categoryId, note = note))
+    suspend fun addExpense(amount: Long, categoryId: Long?, date: String, note: String, linkType: String = "", linkId: Long = 0) {
+        dao.insertTxn(Txn(date = date, amount = amount, type = "EXPENSE", categoryId = categoryId, note = note, linkType = linkType, linkId = linkId))
     }
 
     /**
@@ -356,6 +356,7 @@ class Repo(private val ctx: Context, private val dao: AppDao, private val prefs:
     /** Removes a wrongly entered loan together with its repayments and ledger lines. */
     suspend fun deleteLoan(l: Loan) {
         dao.deleteTxnsBySource("LOAN", l.id)
+        dao.unlinkExpenses("LOAN", l.id)
         dao.deleteRepaymentsOf(l.id)
         dao.deleteReminderByKey("LOAN:${l.id}")
         dao.deleteLoan(l)
@@ -366,6 +367,7 @@ class Repo(private val ctx: Context, private val dao: AppDao, private val prefs:
         if (t.sourceType == "TUITION_SET") {
             dao.getSet(t.sourceId)?.let { dao.updateSet(it.copy(paidAmount = maxOf(0L, it.paidAmount - t.amount))) }
         }
+        dao.unlinkExpenses("INCOME", t.id)
         dao.deleteTxn(t)
     }
 

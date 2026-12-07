@@ -18,7 +18,7 @@ import kotlinx.coroutines.flow.Flow
         PrayerConfig::class, PrayerLog::class,
         TaskCategory::class, Task::class, Reminder::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = false,
 )
 abstract class Db : RoomDatabase() {
@@ -29,6 +29,14 @@ abstract class Db : RoomDatabase() {
         val MIGRATION_1_2 = object : androidx.room.migration.Migration(1, 2) {
             override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE expense_category ADD COLUMN parentId INTEGER")
+            }
+        }
+
+        /** Version 3 lets an expense be tagged with the income or loan it was paid from. Existing expenses start untagged. */
+        val MIGRATION_2_3 = object : androidx.room.migration.Migration(2, 3) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE txn ADD COLUMN linkType TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE txn ADD COLUMN linkId INTEGER NOT NULL DEFAULT 0")
             }
         }
     }
@@ -97,6 +105,8 @@ interface AppDao {
     @Update suspend fun updateTxn(t: Txn)
     @Query("SELECT * FROM txn WHERE id = :id") suspend fun getTxn(id: Long): Txn?
     @Query("DELETE FROM txn WHERE sourceType = :type AND sourceId = :id") suspend fun deleteTxnsBySource(type: String, id: Long)
+    /** Untags expenses from an income or loan that is being deleted. The expenses themselves stay. */
+    @Query("UPDATE txn SET linkType = '', linkId = 0 WHERE linkType = :type AND linkId = :id") suspend fun unlinkExpenses(type: String, id: Long)
     @Query("SELECT * FROM txn ORDER BY date DESC, id DESC") fun flowTxns(): Flow<List<Txn>>
     /** Deletes only expense entries dated from..to (inclusive). Income, loans, repayments and categories stay. */
     @Query("DELETE FROM txn WHERE type = 'EXPENSE' AND date >= :from AND date <= :to") suspend fun deleteExpensesBetween(from: String, to: String): Int
