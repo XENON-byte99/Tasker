@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -66,6 +67,10 @@ fun CalendarScreen(nav: NavController, startKind: String) {
     var month by rememberSaveable { mutableStateOf(today().take(7)) }
     var selected by rememberSaveable { mutableStateOf(today()) }
     var moveId by rememberSaveable { mutableStateOf(0L) }
+    // "LIST" shows every day of the month as a row with every name written out in full;
+    // "GRID" is the classic month grid, where small cells can only fit a couple of short names.
+    var view by rememberSaveable { mutableStateOf("LIST") }
+    var openDay by rememberSaveable { mutableStateOf(today()) }
 
     val isTuition = kind == "TUITION"
     val items: List<CalItem> = if (isTuition) {
@@ -93,6 +98,22 @@ fun CalendarScreen(nav: NavController, startKind: String) {
     fun itemColor(s: String): Color = when { good(s) -> Teal; s == "MISSED" -> Warn; else -> Skins.current.text }
     fun movedIn(note: String) = note.startsWith("Rescheduled from")
 
+    fun statusLabel(st: String) = when (st) { "DONE" -> "Done"; "ATTENDED" -> "Attended"; "MISSED" -> "Missed"; "CANCELLED" -> "Cancelled"; else -> "Planned" }
+    @Composable
+    fun SessionActions(s: CalItem) {
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (isTuition) {
+                OutlinedButton(onClick = { scope.launch { app.repo.markTuitionSession(s.id, "DONE", s.note) } }) { Text("Done") }
+                OutlinedButton(onClick = { scope.launch { app.repo.markTuitionSession(s.id, "MISSED", s.note) } }) { Text("Missed") }
+            } else {
+                OutlinedButton(onClick = { scope.launch { app.repo.markClassSession(s.id, "ATTENDED", s.note) } }) { Text("Attended") }
+                OutlinedButton(onClick = { scope.launch { app.repo.markClassSession(s.id, "MISSED", s.note) } }) { Text("Missed") }
+                OutlinedButton(onClick = { scope.launch { app.repo.markClassSession(s.id, "CANCELLED", s.note) } }) { Text("Off") }
+            }
+            TextButton(onClick = { moveId = s.id }) { Text("Reschedule") }
+        }
+    }
+
     Screen("Calendar", onBack = { nav.popBackStack() }, backLabel = "Schedule") {
         Segmented(listOf("TUITION" to "Tuitions", "CLASS" to "Classes"), kind) { kind = it; filterId = 0L }
         Dropdown(
@@ -101,6 +122,7 @@ fun CalendarScreen(nav: NavController, startKind: String) {
                 (if (isTuition) tuitions.map { it.id to it.name } else courses.map { it.id to it.code }),
             filterId,
         ) { filterId = it }
+        Segmented(listOf("LIST" to "Day list", "GRID" to "Month grid"), view) { view = it }
 
         val first = LocalDate.parse("$month-01")
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
@@ -113,7 +135,64 @@ fun CalendarScreen(nav: NavController, startKind: String) {
             TextButton(onClick = { month = first.plusMonths(1).toString().take(7) }) { Text("Later ›") }
         }
 
-        SectionCard {
+        if (view == "LIST") {
+            val days = (1..first.lengthOfMonth()).map { first.withDayOfMonth(it).toString() }
+                .filter { ds -> ds == today() || items.any { it.date == ds } || movedItems.any { it.date == ds } }
+            if (days.none { ds -> items.any { it.date == ds } || movedItems.any { it.date == ds } }) {
+                SectionCard { Text(if (isTuition) "No tuition this month." else "No classes this month.", color = Muted) }
+            }
+            days.forEach { ds ->
+                val d = LocalDate.parse(ds)
+                val dayItems = items.filter { it.date == ds }.sortedBy { it.startMin }
+                val dayMoved = movedItems.filter { it.date == ds }.sortedBy { it.startMin }
+                val isToday = ds == today()
+                val open = ds == openDay
+                Box(
+                    Modifier.fillMaxWidth()
+                        .background(Skins.current.card, RoundedCornerShape(12.dp))
+                        .border(if (isToday || open) 2.dp else 1.dp, if (isToday || open) Teal else Skins.current.border, RoundedCornerShape(12.dp))
+                        .clickable { openDay = if (open) "" else ds; selected = ds }
+                        .padding(12.dp),
+                ) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Column(Modifier.width(48.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("${d.dayOfMonth}", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = if (isToday) Teal else Color.Unspecified)
+                            Text(d.format(DateTimeFormatter.ofPattern("EEE", Locale.US)), style = MaterialTheme.typography.labelSmall, color = Muted)
+                            if (isToday) Text("Today", style = MaterialTheme.typography.labelSmall, color = Teal, fontWeight = FontWeight.Bold)
+                        }
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (dayItems.isEmpty() && dayMoved.isEmpty()) Text(if (isTuition) "No tuition today." else "No classes today.", color = Muted)
+                            dayItems.forEach { s ->
+                                Row(verticalAlignment = Alignment.Top, modifier = Modifier.fillMaxWidth()) {
+                                    Text(fmtTime(s.startMin), style = MaterialTheme.typography.bodySmall, color = Muted, modifier = Modifier.width(64.dp).padding(top = 2.dp))
+                                    Column(Modifier.weight(1f)) {
+                                        Text((if (movedIn(s.note)) "⇄ " else "") + nameOf(s.ownerId), fontWeight = FontWeight.SemiBold, color = itemColor(s.status))
+                                        if (open && s.note.isNotBlank()) Text(s.note, style = MaterialTheme.typography.bodySmall, color = Muted)
+                                    }
+                                    Text(statusLabel(s.status), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold,
+                                        color = when { good(s.status) -> Teal; s.status == "MISSED" -> Warn; else -> Muted }, modifier = Modifier.padding(start = 6.dp, top = 2.dp))
+                                }
+                                if (open) SessionActions(s)
+                            }
+                            dayMoved.forEach { s ->
+                                Row(verticalAlignment = Alignment.Top, modifier = Modifier.fillMaxWidth()) {
+                                    Text(fmtTime(s.startMin), style = MaterialTheme.typography.bodySmall, color = Muted, modifier = Modifier.width(64.dp).padding(top = 2.dp))
+                                    Text(nameOf(s.ownerId), color = Muted, textDecoration = TextDecoration.LineThrough, modifier = Modifier.weight(1f))
+                                    Text("Moved", style = MaterialTheme.typography.labelSmall, color = Muted, modifier = Modifier.padding(start = 6.dp, top = 2.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Text(
+                "Every " + (if (isTuition) "student" else "course") + " is written out in full. Tap a day to mark it done or missed, or to reschedule. " +
+                    "A ⇄ name was swapped in from another day; a struck-through name moved away.",
+                style = MaterialTheme.typography.bodySmall, color = Muted,
+            )
+        }
+
+        if (view == "GRID") SectionCard {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 listOf("Sat", "Sun", "Mon", "Tue", "Wed", "Thu", "Fri").forEach {
                     Text(it, style = MaterialTheme.typography.labelSmall, color = Muted, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
@@ -188,7 +267,7 @@ fun CalendarScreen(nav: NavController, startKind: String) {
             Text("Attendance this month: " + (if (pct == null) "no data yet" else "$pct%") + " · cancelled classes: $off", color = Muted)
         }
 
-        SectionCard(fmtDate(selected)) {
+        if (view == "GRID") SectionCard(fmtDate(selected)) {
             val dayItems = items.filter { it.date == selected }.sortedBy { it.startMin }
             val dayMoved = movedItems.filter { it.date == selected }
             if (dayItems.isEmpty() && dayMoved.isEmpty()) Text(if (isTuition) "No tuition on this day." else "No classes on this day.", color = Muted)
@@ -196,20 +275,10 @@ fun CalendarScreen(nav: NavController, startKind: String) {
                 Line(
                     nameOf(s.ownerId),
                     fmtTime(s.startMin) + if (s.note.isBlank()) "" else " · " + s.note,
-                    when (s.status) { "DONE" -> "Done"; "ATTENDED" -> "Attended"; "MISSED" -> "Missed"; "CANCELLED" -> "Cancelled"; else -> "Planned" },
+                    statusLabel(s.status),
                     when { good(s.status) -> Teal; s.status == "MISSED" -> Warn; else -> Muted },
                 )
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (isTuition) {
-                        OutlinedButton(onClick = { scope.launch { app.repo.markTuitionSession(s.id, "DONE", s.note) } }) { Text("Done") }
-                        OutlinedButton(onClick = { scope.launch { app.repo.markTuitionSession(s.id, "MISSED", s.note) } }) { Text("Missed") }
-                    } else {
-                        OutlinedButton(onClick = { scope.launch { app.repo.markClassSession(s.id, "ATTENDED", s.note) } }) { Text("Attended") }
-                        OutlinedButton(onClick = { scope.launch { app.repo.markClassSession(s.id, "MISSED", s.note) } }) { Text("Missed") }
-                        OutlinedButton(onClick = { scope.launch { app.repo.markClassSession(s.id, "CANCELLED", s.note) } }) { Text("Off") }
-                    }
-                    TextButton(onClick = { moveId = s.id }) { Text("Reschedule") }
-                }
+                SessionActions(s)
             }
             dayMoved.forEach { s ->
                 Line(nameOf(s.ownerId), fmtTime(s.startMin) + " · moved to another day", "Moved", Muted)
