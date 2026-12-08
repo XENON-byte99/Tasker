@@ -64,6 +64,9 @@ private fun ExpensesTab(nav: NavController) {
     val scope = app.ui
     val txns by rememberFlow { app.dao.flowTxns() }
     val categories by rememberFlow { app.dao.flowCategories() }
+    val loans by rememberFlow { app.dao.flowLoans() }
+    val persons by rememberFlow { app.dao.flowPersons() }
+    val sources = fundSources(txns, loans, persons)
     var day by rememberSaveable { mutableStateOf(today()) }
     val month = day.take(7)
     val expenses = txns.filter { it.type == "EXPENSE" }
@@ -96,6 +99,10 @@ private fun ExpensesTab(nav: NavController) {
         }
     }
 
+    OutlinedButton(onClick = { nav.navigate("expenseSources") }, modifier = Modifier.fillMaxWidth()) {
+        Text("Where money went · by income or loan")
+    }
+
     SectionCard("By date", accent = moduleColor("MONEY")) {
         val items = expenses.filter { it.date == day }
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
@@ -112,7 +119,7 @@ private fun ExpensesTab(nav: NavController) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Line(
                     t.note.ifBlank { categoryName(t.categoryId, categories) },
-                    categoryName(t.categoryId, categories),
+                    listOf(categoryName(t.categoryId, categories), linkLabel(t, sources)).filter { it.isNotBlank() }.joinToString(" · "),
                     money(t.amount),
                     modifier = Modifier.weight(1f).clickable { nav.navigate("expenseEdit/${t.id}") },
                 )
@@ -200,7 +207,12 @@ fun ExpenseAddScreen(nav: NavController, id: Long = 0L) {
     val app = taskerApp()
     val scope = app.ui
     val categories by rememberFlow { app.dao.flowCategories() }
+    val txns by rememberFlow { app.dao.flowTxns() }
+    val loans by rememberFlow { app.dao.flowLoans() }
+    val persons by rememberFlow { app.dao.flowPersons() }
     var amount by remember { mutableStateOf("") }
+    var linkType by remember { mutableStateOf("") }
+    var linkId by remember { mutableStateOf(0L) }
     var catId by remember { mutableStateOf<Long?>(null) }
     var dateTxt by remember { mutableStateOf(today()) }
     var note by remember { mutableStateOf("") }
@@ -212,6 +224,7 @@ fun ExpenseAddScreen(nav: NavController, id: Long = 0L) {
             existing = t
             amount = if (t.amount % 100 == 0L) (t.amount / 100).toString() else (t.amount / 100.0).toString()
             catId = t.categoryId; dateTxt = t.date; note = t.note
+            linkType = t.linkType; linkId = t.linkId
         }
     }
 
@@ -226,6 +239,7 @@ fun ExpenseAddScreen(nav: NavController, id: Long = 0L) {
         ) { dateTxt = it }
         DateField("Or pick another date", dateTxt, { dateTxt = it })
         Field("Note (optional)", note, { note = it })
+        FundPicker(fundSources(txns, loans, persons, exceptExpenseId = id), linkType, linkId) { type, sid -> linkType = type; linkId = sid }
         if (error.isNotEmpty()) Text(error, color = Warn)
 
         fun save(thenClose: Boolean) {
@@ -234,13 +248,14 @@ fun ExpenseAddScreen(nav: NavController, id: Long = 0L) {
             error = when {
                 a == null -> "Enter an amount."
                 d == null -> "Date must look like 2026-11-15."
+                linkType.isNotEmpty() && linkId == 0L -> "Choose which ${if (linkType == "INCOME") "income" else "loan"} it was paid from, or pick Not tagged."
                 else -> ""
             }
-            if (a != null && d != null) scope.launch {
+            if (error.isEmpty() && a != null && d != null) scope.launch {
                 val old = existing
                 val cat = catId ?: categories.firstOrNull()?.id
-                if (old != null) app.dao.updateTxn(old.copy(amount = a, categoryId = cat, date = d.toString(), note = note.trim()))
-                else app.repo.addExpense(a, cat, d.toString(), note.trim())
+                if (old != null) app.dao.updateTxn(old.copy(amount = a, categoryId = cat, date = d.toString(), note = note.trim(), linkType = linkType, linkId = linkId))
+                else app.repo.addExpense(a, cat, d.toString(), note.trim(), linkType, linkId)
                 if (thenClose) nav.popBackStack() else { amount = ""; note = "" }
             }
         }
@@ -257,6 +272,8 @@ private fun LoansTab(nav: NavController) {
     val persons by rememberFlow { app.dao.flowPersons() }
     val loans by rememberFlow { app.dao.flowLoans() }
     val reps by rememberFlow { app.dao.flowRepayments() }
+    val txns by rememberFlow { app.dao.flowTxns() }
+    val spentFrom = txns.filter { it.type == "EXPENSE" && it.linkType == "LOAN" }.groupBy { it.linkId }.mapValues { e -> e.value.sumOf { it.amount } }
     val pool = app.prefs.repayPool.longValue
     val share = app.prefs.repayShare.intValue
 
@@ -318,11 +335,12 @@ private fun LoansTab(nav: NavController) {
                             (if (taken) "paid back " else "got back ") + money(l.principal - left),
                             "left " + money(left),
                             if (l.dueDate != null) "due " + fmtDate(l.dueDate) else "",
+                            spentFrom[l.id]?.let { "spent " + money(it) } ?: "",
                             l.note,
                         ).filter { it.isNotBlank() }.joinToString(" · "),
                         modifier = Modifier.weight(1f),
                     )
-                    ConfirmButton("Delete", "Delete this loan of ${money(l.principal)} and its repayments? Use this for a wrong entry.") { scope.launch { app.repo.deleteLoan(l) } }
+                    ConfirmButton("Delete", "Delete this loan of ${money(l.principal)} and its repayments? Use this for a wrong entry. Expenses tagged to it are kept but become untagged.") { scope.launch { app.repo.deleteLoan(l) } }
                 }
             }
             if (index < active.size - 1) RowDivider()
@@ -403,6 +421,7 @@ private fun IncomeTab() {
     val scope = app.ui
     val txns by rememberFlow { app.dao.flowTxns() }
     val income = txns.filter { it.type == "INCOME" }
+    val spentFrom = txns.filter { it.type == "EXPENSE" && it.linkType == "INCOME" }.groupBy { it.linkId }.mapValues { e -> e.value.sumOf { it.amount } }
     val month = today().take(7)
     var adding by remember { mutableStateOf(false) }
 
@@ -415,8 +434,12 @@ private fun IncomeTab() {
         if (income.isEmpty()) Text("Tuition payments you record appear here.", color = Muted)
         income.take(60).forEach { t ->
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Line(t.note.ifBlank { "Income" }, fmtDate(t.date), money(t.amount), Teal, Modifier.weight(1f))
-                ConfirmButton("Delete", "Delete this income of ${money(t.amount)}? If it is a tuition payment, that set goes back to unpaid.") { scope.launch { app.repo.deleteIncome(t) } }
+                Line(
+                    t.note.ifBlank { "Income" },
+                    fmtDate(t.date) + (spentFrom[t.id]?.let { " · spent ${money(it)}, left ${money(t.amount - it)}" } ?: ""),
+                    money(t.amount), Teal, Modifier.weight(1f),
+                )
+                ConfirmButton("Delete", "Delete this income of ${money(t.amount)}? If it is a tuition payment, that set goes back to unpaid. Expenses tagged to it are kept but become untagged.") { scope.launch { app.repo.deleteIncome(t) } }
             }
             RowDivider()
         }

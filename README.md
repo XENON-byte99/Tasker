@@ -29,6 +29,8 @@ build tools, so the first build in Android Studio may show a few errors to fix.
   attendance percentage with a warning limit.
 - Money: expenses by category and by date, loans given and taken with repayments,
   a repayment suggestion from a share of each income, income history.
+  Each expense can be tagged with the income or loan it was paid from, and
+  "Where money went" groups expenses by that income or loan with spent and left.
 - Prayer: five daily prayers with editable times, reminders, daily tracker, last 7 days.
 - To-do: main categories and sub-categories, due date and time, repeat, reminders.
 - Analytics for the last 7 days, this month or this year.

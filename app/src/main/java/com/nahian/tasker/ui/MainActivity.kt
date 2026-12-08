@@ -193,6 +193,7 @@ fun AppRoot() {
             composable("expenseAdd") { ExpenseAddScreen(nav) }
             composable("expenseEdit/{id}") { ExpenseAddScreen(nav, it.longArg("id")) }
             composable("expenseCategories") { ExpenseCategoriesScreen(nav) }
+            composable("expenseSources") { ExpenseSourcesScreen(nav) }
             composable("loanAdd") { LoanAddScreen(nav) }
             composable("taskEdit/{id}") { TaskEditScreen(nav, it.longArg("id")) }
         }
